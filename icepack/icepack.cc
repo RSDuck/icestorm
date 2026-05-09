@@ -113,6 +113,7 @@ struct FpgaConfig
 	int bram_width, bram_height;
 	vector<vector<vector<bool>>> bram;
         bool skip_bram_initialization;
+	bool skip_bram_init_on_zero;
 
 	// data before preamble
 	vector<uint8_t> initblop;
@@ -563,9 +564,20 @@ void FpgaConfig::write_bits(std::ostream &ofs) const
 				int width = this->bram_width;
 				if(this->device == "5k" && ((bram_bank % 2) == 1))
 					width = width / 2;
+				bool not_null_encountered = false;
 				for (int bram_y = 0; bram_y < bram_chunk_size; bram_y++)
-				for (int bram_x = 0; bram_x < width; bram_x++)
-					bram_bits.push_back(this->bram[bram_bank][bram_x][bram_y+offset]);
+				{
+					for (int bram_x = 0; bram_x < width; bram_x++)
+					{
+						not_null_encountered |= this->bram[bram_bank][bram_x][bram_y+offset];
+						bram_bits.push_back(this->bram[bram_bank][bram_x][bram_y+offset]);
+					}
+				}
+				if (!not_null_encountered && skip_bram_init_on_zero)
+				{
+					debug("BRAM: Skipping initialization at offset %d\n", offset);
+					continue;
+				}
 
 				debug("BRAM: Setting bank offset to %d.\n", offset);
 				write_byte(ofs, crc_value, file_offset, 0x82);
@@ -1364,6 +1376,9 @@ void usage(const char *cmd)
 	log("    -n\n");
 	log("        skip initializing BRAM\n");
 	log("\n");
+	log("    -z\n")
+	log("        allow skipping BRAM initialization if it is completely set to zero.\n");
+	log("\n");
 	exit(1);
 }
 
@@ -1389,6 +1404,7 @@ int main(int argc, char **argv)
 	bool netpbm_fill_tiles = false;
 	bool netpbm_checkerboard = false;
         bool skip_bram_initialization = false;
+	bool skip_bram_init_on_zero = false;
 	int netpbm_banknum = -1;
 	int checkerboard_m = 1;
 
@@ -1425,6 +1441,8 @@ int main(int argc, char **argv)
 					log_level++;
 				} else if (arg[i] == 'n') {
 					skip_bram_initialization = true;
+				} else if (arg[i] == 'z') {
+					skip_bram_init_on_zero = true;
 				} else
 					usage(argv[0]);
 			continue;
@@ -1462,7 +1480,8 @@ int main(int argc, char **argv)
 
 	FpgaConfig fpga_config;
         
-        fpga_config.skip_bram_initialization = skip_bram_initialization;
+	fpga_config.skip_bram_initialization = skip_bram_initialization;
+	fpga_config.skip_bram_init_on_zero = skip_bram_init_on_zero;
 
 	if (unpack_mode) {
 		fpga_config.read_bits(*isp);
